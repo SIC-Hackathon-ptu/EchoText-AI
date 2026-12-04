@@ -1,0 +1,36 @@
+# Attention Router - Phase 1 Configuration
+# Every threshold and pipeline parameter lives here rather than being hard-coded.
+
+audio:
+  sample_rate: 16000
+  chunk_duration_ms: 500
+  # Short in-memory ring buffer only. Live audio is never written to disk.
+  ring_buffer_seconds: 15.0
+
+vad:
+  threshold: 0.50
+  neg_threshold: 0.35
+  min_speech_ms: 200
+  min_silence_ms: 350
+  speech_pad_ms: 120
+  max_speech_seconds: 8.0
+  use_onnx: true
+
+stt:
+  # "base" keeps CPU latency well under ~2s; change to "small" for better Hinglish/Punjabi accuracy if CPU allows.
+  model_size: "base"
+  device: "cpu"
+  compute_type: "int8"
+  beam_size: 1
+  best_of: 1
+  condition_on_previous_text: false
+  # 0 lets CTranslate2 auto-select optimal CPU threads for this machine.
+  cpu_threads: 0
+  download_root: null
+
+server:
+  host: "0.0.0.0"
+  port: 8000
+  cors_origins:
+    - "http://localhost:5173"
+    - "http://127.0.0.1:5173"
