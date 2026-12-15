@@ -1,0 +1,34 @@
+{
+  "profile_id": "default",
+  "display_name": "Vinit",
+  "names": [
+    {
+      "id": "pzhdqk7d",
+      "canonical": "Vinit",
+      "aliases": [
+        "veenu"
+      ],
+      "scripts": [
+        "Latin"
+      ]
+    },
+    {
+      "id": "yyqsnvj0",
+      "canonical": "Ayush",
+      "aliases": [
+        "Ayushwa"
+      ],
+      "scripts": [
+        "Latin"
+      ]
+    }
+  ],
+  "alert_styles": {
+    "flash": true,
+    "vibration": true,
+    "notification": true
+  },
+  "sensitivity": 0.65,
+  "language_mode": "auto_restricted",
+  "updated_at": "2026-12-04T14:51:00.210235+00:00"
+}

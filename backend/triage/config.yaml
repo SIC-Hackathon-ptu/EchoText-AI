@@ -1,0 +1,40 @@
+# Attention Router - Phase 3 Triage Configuration
+# Every weight, threshold, and feedback step lives here (no black box).
+
+weights:
+  # Exact canonical name, cross-script transliterated exact match, or explicit alias match
+  text_exact: 0.85
+  # Fuzzy or phonetic text match (capped at MEDIUM without corroborating signals)
+  text_fuzzy: 0.55
+  # Method B (Experimental) audio enrollment similarity score
+  audio_match: 0.35
+  # Corroborating signals (Phase 3 supports all inputs; Phase 4 wires live loudness/rep/YAMNet)
+  repetition: 0.28
+  raised_voice: 0.26
+  critical_sound: 0.80
+
+thresholds:
+  # Default sensitivity (0.65) leans toward alerting: a missed call is worse than a false alert.
+  # Higher sensitivity -> lower thresholds -> catches more attempts at the cost of more alerts.
+  high_at_min_sensitivity: 0.88
+  high_at_max_sensitivity: 0.68
+  medium_at_min_sensitivity: 0.55
+  medium_at_max_sensitivity: 0.34
+
+rules:
+  # Safety against spam: text-only fuzzy/phonetic matches (e.g. "I use my laptop") never reach HIGH alone.
+  cap_solo_fuzzy_at_medium: true
+  exact_match_types:
+    - "exact"
+    - "transliterated"
+    - "alias"
+
+feedback:
+  not_me_sensitivity_delta: -0.04
+  not_me_weight_delta: -0.08
+  yes_me_sensitivity_delta: 0.02
+  yes_me_weight_delta: 0.04
+  min_sensitivity: 0.15
+  max_sensitivity: 0.95
+  min_weight_multiplier: 0.35
+  max_weight_multiplier: 1.35

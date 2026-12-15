@@ -17,11 +17,12 @@ export function buildWsUrl(path = "/ws/listen") {
 }
 
 export class MicStreamer {
-  constructor({ onStatus, onVadState, onTranscript, onLevel, onError }) {
+  constructor({ onStatus, onVadState, onTranscript, onLevel, onAudioInfo, onError }) {
     this.onStatus = onStatus;
     this.onVadState = onVadState;
     this.onTranscript = onTranscript;
     this.onLevel = onLevel;
+    this.onAudioInfo = onAudioInfo;
     this.onError = onError;
 
     this.ws = null;
@@ -34,12 +35,19 @@ export class MicStreamer {
     this.chunkSeq = 0;
     this.sentTimestamps = new Map();
     this.isStopping = false;
+    this.reconnectAttempts = 0;
+    this.reconnectTimer = null;
+    this.autoGainControl = true;
+    this.lastAudioMeta = null;
   }
 
-  async start() {
+  async start({ autoGainControl = true } = {}) {
     this.isStopping = false;
     this.chunkSeq = 0;
     this.sentTimestamps.clear();
+    this.reconnectAttempts = 0;
+    this.autoGainControl = Boolean(autoGainControl);
+    this.lastAudioMeta = null;
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error(
@@ -48,7 +56,6 @@ export class MicStreamer {
       );
     }
 
-    // Request microphone first so permission errors are surfaced clearly.
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -56,7 +63,7 @@ export class MicStreamer {
           channelCount: 1,
           echoCancellation: true,
           noiseSuppression: true,
-          autoGainControl: true,
+          autoGainControl: this.autoGainControl,
         },
         video: false,
       });
@@ -87,30 +94,34 @@ export class MicStreamer {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(buildWsUrl("/ws/listen"));
       ws.binaryType = "arraybuffer";
-      let settled = false;
+      let opened = false;
 
       ws.onopen = () => {
-        settled = true;
+        opened = true;
         this.ws = ws;
-        this.onStatus?.({ wsConnected: true });
+        this.reconnectAttempts = 0;
+        this.onStatus?.({ wsConnected: true, reconnecting: false });
+        if (this.lastAudioMeta) {
+          this._sendClientAudioInfo(this.lastAudioMeta);
+        }
         resolve();
       };
 
       ws.onerror = () => {
-        if (!settled) {
-          settled = true;
-          reject(new Error("Could not connect to backend WebSocket (/ws/listen). Is the backend running?"));
-        } else {
-          this.onError?.("WebSocket connection error.");
+        if (!opened) {
+          reject(
+            new Error(
+              "Could not connect to backend WebSocket (/ws/listen). Is the backend running?"
+            )
+          );
         }
       };
 
-      ws.onclose = (event) => {
+      ws.onclose = () => {
+        this.ws = null;
         this.onStatus?.({ wsConnected: false });
-        if (!this.isStopping && settled) {
-          const reason = event.reason ? ` (${event.reason})` : "";
-          this.onError?.(`WebSocket disconnected unexpectedly${reason}.`);
-          this.stop();
+        if (!this.isStopping && opened) {
+          this._scheduleReconnect();
         }
       };
 
@@ -120,20 +131,65 @@ export class MicStreamer {
     });
   }
 
+  _sendClientAudioInfo(meta) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    this.ws.send(
+      JSON.stringify({
+        type: "client_audio_info",
+        ...meta,
+        autoGainControl: this.autoGainControl,
+      })
+    );
+  }
+
+  _scheduleReconnect() {
+    if (this.isStopping || this.reconnectTimer !== null) {
+      return;
+    }
+    this.reconnectAttempts += 1;
+    const delayMs = Math.min(5000, 1000 * Math.pow(2, this.reconnectAttempts - 1));
+    this.onStatus?.({
+      wsConnected: false,
+      reconnecting: true,
+      reconnectAttempts: this.reconnectAttempts,
+    });
+
+    this.reconnectTimer = window.setTimeout(async () => {
+      this.reconnectTimer = null;
+      if (this.isStopping) return;
+      try {
+        await this._connectWebSocket();
+      } catch {
+        this._scheduleReconnect();
+      }
+    }, delayMs);
+  }
+
   async _startAudioGraph(stream) {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) {
       throw new Error("Web Audio API is not supported in this browser.");
     }
 
-    const ctx = new AudioCtx();
+    // Prefer native browser Sinc resampling to 16 kHz when supported; fallback cleanly otherwise.
+    let ctx;
+    try {
+      ctx = new AudioCtx({ sampleRate: TARGET_SAMPLE_RATE });
+    } catch {
+      ctx = new AudioCtx();
+    }
+
     this.audioContext = ctx;
     if (ctx.state === "suspended") {
       await ctx.resume();
     }
 
     if (!ctx.audioWorklet) {
-      throw new Error("AudioWorklet is not supported in this browser context (requires localhost or HTTPS).");
+      throw new Error(
+        "AudioWorklet is not supported in this browser context (requires localhost or HTTPS)."
+      );
     }
 
     await ctx.audioWorklet.addModule("/pcm-worklet.js");
@@ -146,13 +202,19 @@ export class MicStreamer {
       },
     });
 
-    // Keep graph active without routing mic audio back to speakers.
     const silentGain = ctx.createGain();
     silentGain.gain.value = 0;
 
     worklet.port.onmessage = (event) => {
       const msg = event.data;
-      if (!msg || msg.type !== "chunk") return;
+      if (!msg) return;
+      if (msg.type === "meta") {
+        this.lastAudioMeta = msg;
+        this.onAudioInfo?.(msg);
+        this._sendClientAudioInfo(msg);
+        return;
+      }
+      if (msg.type !== "chunk") return;
       this.onLevel?.(msg.peak || 0);
       this._sendAudioChunk(msg.pcmBuffer);
     };
@@ -219,6 +281,10 @@ export class MicStreamer {
 
   async stop() {
     this.isStopping = true;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
 
     if (this.workletNode) {
       this.workletNode.port.onmessage = null;
@@ -259,6 +325,7 @@ export class MicStreamer {
       this.ws = null;
     }
     this.onLevel?.(0);
-    this.onStatus?.({ wsConnected: false });
+    this.onAudioInfo?.(null);
+    this.onStatus?.({ wsConnected: false, reconnecting: false });
   }
 }

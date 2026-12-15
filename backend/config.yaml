@@ -1,32 +1,136 @@
-# Attention Router - Phase 1 Configuration
-# Every threshold and pipeline parameter lives here rather than being hard-coded.
+# Attention Router - Configuration
+# Every threshold, weight, and pipeline parameter lives here rather than being hard-coded.
 
 audio:
   sample_rate: 16000
   chunk_duration_ms: 500
   # Short in-memory ring buffer only. Live audio is never written to disk.
   ring_buffer_seconds: 15.0
+  # Bounded per-session queue capacity for incoming audio chunks.
+  max_queue_size: 32
 
 vad:
-  threshold: 0.50
-  neg_threshold: 0.35
-  min_speech_ms: 200
+  threshold: 0.58
+  neg_threshold: 0.40
+  min_speech_ms: 240
   min_silence_ms: 350
   speech_pad_ms: 120
   max_speech_seconds: 8.0
+  # Minimum segment RMS energy (float32 [-1, 1]) to reject faint room hiss/silence.
+  min_rms: 0.004
   use_onnx: true
 
 stt:
-  # "base" keeps CPU latency well under ~2s; change to "small" for better Hinglish/Punjabi accuracy if CPU allows.
+  # Default to "base" for better Hindi/Punjabi/name accuracy; configurable ("tiny", "base", "small").
   model_size: "base"
   device: "cpu"
   compute_type: "int8"
   beam_size: 1
   best_of: 1
   condition_on_previous_text: false
+  # Drop Whisper segments whose no_speech_prob exceeds this threshold (prevents silence hallucinations).
+  no_speech_threshold: 0.60
+  # Restrict language auto-detection to these ISO codes instead of all ~99 Whisper languages.
+  allowed_languages:
+    - "en"
+    - "hi"
+    - "pa"
+  # Pass registered names to faster-whisper to bias decoding toward user's names.
+  use_hotwords: true
+  use_initial_prompt: true
   # 0 lets CTranslate2 auto-select optimal CPU threads for this machine.
   cpu_threads: 0
   download_root: null
+
+profile:
+  data_dir: "data/profiles"
+  default_profile_id: "default"
+  event_log_path: "data/events.jsonl"
+
+name_matching:
+  raw_weight: 0.30
+  phonetic_weight: 0.35
+  skeleton_weight: 0.15
+  metaphone_weight: 0.20
+  phonetic_exact_floor: 0.90
+  threshold_at_min_sensitivity: 0.78
+  threshold_at_max_sensitivity: 0.48
+  max_ngram_words: 3
+  min_candidate_chars: 2
+
+audio_matching:
+  enabled: true
+  layer_index: 8
+  sim_floor: 0.55
+  sim_ceil: 0.88
+  threshold_at_min_sensitivity: 0.78
+  threshold_at_max_sensitivity: 0.48
+  combined_text_weight: 0.60
+  combined_audio_weight: 0.40
+  combined_threshold: 0.58
+  trim_rms_ratio: 0.15
+  max_samples_per_name: 5
+
+repetition:
+  # Same name detected again within window_seconds adds supporting evidence ONLY when
+  # the prior detection was strong (exact, proper-noun alias, audio match, or fuzzy well above threshold).
+  window_seconds: 5.0
+  min_text_score: 0.50
+  min_audio_score: 0.55
+  strong_fuzzy_margin: 0.18
+
+loudness:
+  # Rolling ambient-only room baseline (excludes speech segments) over ~30 s.
+  window_chunks: 60
+  baseline_percentile: 40.0
+  # Trigger raised voice when segment is >= raised_voice_db above rolling ambient baseline.
+  raised_voice_db: 8.0
+  min_reliable_seconds: 5.0
+  min_baseline_rms: 0.004
+  min_segment_rms: 0.005
+  chunk_duration_seconds: 0.5
+
+sound_events:
+  # YAMNet TFLite critical sounds with per-category confidence thresholds & cooldowns.
+  enabled: true
+  model_dir: "data/models/yamnet"
+  score_ceil: 0.65
+  non_speech_rms_trigger: 0.03
+  non_speech_cooldown_seconds: 1.5
+  per_class_thresholds:
+    alarm: 0.30
+    siren: 0.30
+    shout_yell: 0.35
+    door_knock: 0.45
+  per_class_cooldown_seconds:
+    alarm: 8.0
+    siren: 8.0
+    shout_yell: 5.0
+    door_knock: 6.0
+  classes:
+    alarm:
+      - "Alarm"
+      - "Alarm clock"
+      - "Smoke detector, smoke alarm"
+      - "Fire alarm"
+      - "Buzzer"
+    siren:
+      - "Siren"
+      - "Civil defense siren"
+      - "Police car (siren)"
+      - "Ambulance (siren)"
+      - "Fire engine, fire truck (siren)"
+    shout_yell:
+      - "Shout"
+      - "Yell"
+      - "Screaming"
+    door_knock:
+      - "Knock"
+      - "Doorbell"
+
+debug:
+  save_audio: false
+  audio_dir: "data/debug"
 
 server:
   host: "0.0.0.0"

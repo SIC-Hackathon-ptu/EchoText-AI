@@ -228,6 +228,10 @@ class StreamingVad:
             return None
 
         audio = np.concatenate(frames).astype(np.float32, copy=False)
+        rms = float(np.sqrt(np.mean(np.square(audio)))) if audio.size > 0 else 0.0
+        if rms < self._vad_cfg.min_rms:
+            return None
+
         duration_ms = (audio.size / float(self._audio_cfg.sample_rate)) * 1000.0
         return SpeechSegment(
             audio=audio,
